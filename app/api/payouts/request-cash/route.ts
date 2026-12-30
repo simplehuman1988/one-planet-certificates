@@ -1,93 +1,64 @@
 import { NextRequest, NextResponse } from "next/server";
-import crypto from "node:crypto";
-import { getSupabaseAdmin, getSandboxState } from "@/lib/supabase-admin";
+import { DEMO_USER_ID, getSandboxState, getSupabaseAdmin } from "@/lib/supabase-admin";
+import { getSessionFromRequest } from "@/lib/auth-session";
 
 const MIN_WITHDRAWAL_FILS = 6000; // 60.00 AED
-const ECO_TRANSFER_FEE_FILS = 500; // 5.00 AED Eco & Transfer Charge -> 55.00 AED Net
 
 /**
  * POST /api/payouts/request-cash
- * Enforces 60.00 AED confirmed balance + KYC verification.
- * Itemizes: 60.00 AED Balance - 5.00 AED Eco & Transfer Charge = 55.00 AED Net.
+ * Calls atomic PostgreSQL RPC public.request_cash_payout():
+ *   - Locks profile (FOR UPDATE)
+ *   - Enforces confirmed balance >= 6000 fils (60.00 AED) + kyc_verified = true
+ *   - Atomically inserts -5500 (cash_payout) and -500 (eco_charge)
  */
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const userId = String(body.userId || "").trim();
-    const destination = String(body.destination || "").trim();
+    const session = getSessionFromRequest(req);
+    const userId = String(session?.userId || body.userId || "").trim();
+    const destination = String(body.destination || "").trim().slice(0, 120);
 
     if (!userId) {
-      return NextResponse.json({ error: "Phone OTP sign-in required." }, { status: 401 });
+      return NextResponse.json({ error: "Sign in required to request a cash payout." }, { status: 401 });
     }
     if (!destination) {
       return NextResponse.json({ error: "Please enter your UAE IBAN or payout destination." }, { status: 400 });
     }
 
     const admin = getSupabaseAdmin();
-    if (admin) {
-      const { data: profile } = await admin
-        .from("profiles")
-        .select("phone_verified, kyc_verified")
-        .eq("id", userId)
-        .single();
+    if (admin && !session?.isDemo && userId !== DEMO_USER_ID) {
+      const { data: rpcRes, error: rpcErr } = await admin.rpc("request_cash_payout", {
+        p_user_id: userId,
+        p_destination: destination
+      });
 
-      if (!profile?.phone_verified) {
-        return NextResponse.json({ error: "Phone OTP verification required." }, { status: 403 });
+      if (rpcErr) {
+        return NextResponse.json({ error: rpcErr.message }, { status: 500 });
       }
-      if (!profile?.kyc_verified) {
+
+      const result = rpcRes as {
+        ok: boolean;
+        status?: number;
+        error?: string;
+        payout_request_id?: string;
+        netAed?: number;
+        feeAed?: number;
+        message?: string;
+      };
+
+      if (!result?.ok) {
         return NextResponse.json(
-          { error: "KYC verification is required before 55.00 AED cash withdrawal." },
-          { status: 403 }
+          { error: result?.error || "Cash payout blocked." },
+          { status: result?.status || 400 }
         );
       }
-
-      const { data: rows } = await admin
-        .from("reward_ledger")
-        .select("amount_cents")
-        .eq("user_id", userId)
-        .eq("status", "confirmed");
-
-      const confirmed = (rows || []).reduce((s, r) => s + Number(r.amount_cents || 0), 0);
-      if (confirmed < MIN_WITHDRAWAL_FILS) {
-        return NextResponse.json(
-          {
-            error: `Requires 60.00 AED confirmed balance. Current confirmed: ${(confirmed / 100).toFixed(2)} AED.`
-          },
-          { status: 400 }
-        );
-      }
-
-      const baseTx = `cash_${userId.slice(0, 8)}_${crypto.randomBytes(5).toString("hex")}`;
-      const clearAt = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString();
-
-      await admin.from("reward_ledger").insert([
-        {
-          user_id: userId,
-          amount_cents: -(MIN_WITHDRAWAL_FILS - ECO_TRANSFER_FEE_FILS),
-          currency: "AED",
-          source_type: "payout_request",
-          status: "pending",
-          external_tx_id: `${baseTx}_net`,
-          clear_at: clearAt,
-          metadata: { type: "cash_payout", netAed: 55, destinationMasked: destination.slice(-4) }
-        },
-        {
-          user_id: userId,
-          amount_cents: -ECO_TRANSFER_FEE_FILS,
-          currency: "AED",
-          source_type: "payout_request",
-          status: "confirmed",
-          external_tx_id: `${baseTx}_fee`,
-          clear_at: new Date().toISOString(),
-          metadata: { type: "eco_charge", feeAed: 5 }
-        }
-      ]);
 
       return NextResponse.json({
         ok: true,
-        netAed: 55,
-        feeAed: 5,
-        message: "55.00 AED net cash payout queued (5.00 AED Eco & Transfer Fee applied)."
+        payoutRequestId: result.payout_request_id,
+        netAed: result.netAed ?? 55,
+        feeAed: result.feeAed ?? 5,
+        message: result.message || "55.00 AED net cash payout queued (5.00 AED Eco & Transfer Fee applied)."
       });
     }
 

@@ -1,23 +1,27 @@
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "node:crypto";
-import { getSupabaseAdmin, getSandboxState } from "@/lib/supabase-admin";
+import { DEMO_USER_ID, getSandboxState, getSupabaseAdmin } from "@/lib/supabase-admin";
+import { getSessionFromRequest } from "@/lib/auth-session";
 import { VERIFIED_VENDORS } from "@/lib/phase1-data";
 
 const MIN_CREDIT_FILS = 6000; // 60.00 AED (0 AED Fee)
 
 /**
  * POST /api/payouts/redeem-vendor-credit
- * Redeems 60.00 AED confirmed balance with 0 AED Fee at a participating Trade-License Verified vendor
- * and returns a unique single-use 60 AED credit code.
+ * Calls atomic PostgreSQL RPC public.redeem_vendor_credit():
+ *   - Locks profile (FOR UPDATE)
+ *   - Enforces confirmed balance >= 6000 fils (60.00 AED)
+ *   - Atomically inserts -6000 (vendor_credit, 0 AED fee) & issues unique single-use code
  */
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const userId = String(body.userId || "").trim();
+    const session = getSessionFromRequest(req);
+    const userId = String(session?.userId || body.userId || "").trim();
     const vendorId = String(body.vendorId || "").trim();
 
     if (!userId) {
-      return NextResponse.json({ error: "Phone OTP sign-in required." }, { status: 401 });
+      return NextResponse.json({ error: "Sign in required to redeem vendor credit." }, { status: 401 });
     }
 
     const vendor = VERIFIED_VENDORS.find((v) => v.id === vendorId && v.acceptsZeroFeeCredit);
@@ -34,41 +38,43 @@ export async function POST(req: NextRequest) {
       .toUpperCase()}`;
 
     const admin = getSupabaseAdmin();
-    if (admin) {
-      const { data: rows } = await admin
-        .from("reward_ledger")
-        .select("amount_cents")
-        .eq("user_id", userId)
-        .eq("status", "confirmed");
+    if (admin && !session?.isDemo && userId !== DEMO_USER_ID) {
+      const { data: rpcRes, error: rpcErr } = await admin.rpc("redeem_vendor_credit", {
+        p_user_id: userId,
+        p_vendor_id: vendor.id,
+        p_vendor_name: vendor.name,
+        p_credit_code: creditCode
+      });
 
-      const confirmed = (rows || []).reduce((s, r) => s + Number(r.amount_cents || 0), 0);
-      if (confirmed < MIN_CREDIT_FILS) {
+      if (rpcErr) {
+        return NextResponse.json({ error: rpcErr.message }, { status: 500 });
+      }
+
+      const result = rpcRes as {
+        ok: boolean;
+        status?: number;
+        error?: string;
+        payout_request_id?: string;
+        vendorName?: string;
+        amountAed?: number;
+        feeAed?: number;
+        creditCode?: string;
+      };
+
+      if (!result?.ok) {
         return NextResponse.json(
-          {
-            error: `Requires 60.00 AED confirmed balance. Current confirmed: ${(confirmed / 100).toFixed(2)} AED.`
-          },
-          { status: 400 }
+          { error: result?.error || "Vendor credit redemption blocked." },
+          { status: result?.status || 400 }
         );
       }
 
-      const txId = `vcred_${userId.slice(0, 8)}_${crypto.randomBytes(5).toString("hex")}`;
-      await admin.from("reward_ledger").insert({
-        user_id: userId,
-        amount_cents: -MIN_CREDIT_FILS,
-        currency: "AED",
-        source_type: "micro_redemption",
-        status: "confirmed",
-        external_tx_id: txId,
-        clear_at: new Date().toISOString(),
-        metadata: { type: "vendor_credit", vendorId: vendor.id, vendorName: vendor.name, creditCode }
-      });
-
       return NextResponse.json({
         ok: true,
-        vendorName: vendor.name,
-        amountAed: 60,
-        feeAed: 0,
-        creditCode
+        payoutRequestId: result.payout_request_id,
+        vendorName: result.vendorName || vendor.name,
+        amountAed: result.amountAed ?? 60,
+        feeAed: result.feeAed ?? 0,
+        creditCode: result.creditCode || creditCode
       });
     }
 

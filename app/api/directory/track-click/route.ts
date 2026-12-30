@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getSandboxState } from "@/lib/supabase-admin";
+import { DEMO_USER_ID, getSandboxState, getSupabaseAdmin } from "@/lib/supabase-admin";
+import { getSessionFromRequest } from "@/lib/auth-session";
 
 /**
  * POST /api/directory/track-click
@@ -8,9 +9,35 @@ import { getSandboxState } from "@/lib/supabase-admin";
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const vendorId = String(body.vendorId || "").trim();
+    const session = getSessionFromRequest(req);
+    const vendorId = String(body.vendorId || "").trim().slice(0, 64);
+    const city = String(session?.city || body.city || "Dubai").trim().slice(0, 48);
+
     if (!vendorId) {
       return NextResponse.json({ error: "Missing vendorId" }, { status: 400 });
+    }
+
+    const admin = getSupabaseAdmin();
+    if (admin) {
+      const realUserId =
+        session?.userId && !session.isDemo && session.userId !== DEMO_USER_ID
+          ? session.userId
+          : null;
+      await admin.from("directory_clicks").insert({
+        vendor_id: vendorId,
+        user_id: realUserId,
+        city
+      });
+      const { count } = await admin
+        .from("directory_clicks")
+        .select("id", { count: "exact", head: true })
+        .eq("vendor_id", vendorId);
+
+      return NextResponse.json({
+        ok: true,
+        vendorId,
+        totalClicks: count || 1
+      });
     }
 
     const sb = getSandboxState();
