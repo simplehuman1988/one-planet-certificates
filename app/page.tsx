@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import GuidedEcoFlow from "@/components/GuidedEcoFlow";
 import GiftTokenModal from "@/components/GiftTokenModal";
+import PlantoneFeed from "@/components/PlantoneFeed";
 import { useOneApp } from "@/components/OneAppContext";
 import { ECO_PRODUCTS } from "@/lib/certificate-client";
 import { PHASE1_B2B_PACKAGES, VERIFIED_VENDORS } from "@/lib/phase1-data";
@@ -175,6 +176,26 @@ export default function OnePageWebsite() {
             </p>
           </div>
         </div>
+      </section>
+
+      {/* SECTION 2B: Plantone Social Zone (Nature, Tidiness, Daily Earnings & Winners) */}
+      <section className="op-section card-surface" id="plantone">
+        <div className="op-section-head" style={{ marginBottom: 18 }}>
+          <div>
+            <span className="eyebrow">
+              <span className="eyebrow-dot" /> Plantone · Social by ONE
+            </span>
+            <h2 className="section-title" style={{ marginBottom: 6 }}>
+              Share what you did for <span className="serif-accent">nature &amp; tidiness.</span>
+            </h2>
+            <p className="op-sub">
+              Plantone is ONE&apos;s community zone — see real daily actions, what members earned
+              today, and who won today&apos;s 8:00 PM Daily Golden Drop prize.
+            </p>
+          </div>
+        </div>
+
+        <PlantoneFeed compact />
       </section>
 
       {/* SECTION 3: Trade-License Verified Sustainable Vendors */}

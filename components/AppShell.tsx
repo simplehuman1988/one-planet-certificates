@@ -9,7 +9,7 @@ import AuthModal from "./AuthModal";
 
 const ONE_PAGE_LINKS = [
   { href: "/#studio", label: "Create" },
-  { href: "/#how-it-works", label: "How It Works" },
+  { href: "/plantone", label: "Plantone" },
   { href: "/#vendors", label: "Verified Vendors" },
   { href: "/#rewards", label: "Wallet & Drop" },
   { href: "/#brands", label: "For Brands" }
@@ -170,7 +170,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           </div>
           <nav className="footer-links" aria-label="Footer links">
             <Link href="/#studio">Free Certificates</Link>
-            <Link href="/#how-it-works">How It Works</Link>
+            <Link href="/plantone">Plantone Social</Link>
             <Link href="/#vendors">Verified Vendors</Link>
             <Link href="/#rewards">Wallet &amp; Drop</Link>
             <Link href="/#brands">For Brands</Link>
@@ -189,6 +189,10 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           <span>✦</span>
           <small>Create</small>
         </Link>
+        <Link href="/plantone" className={pathname === "/plantone" ? "is-active" : ""}>
+          <span>🌱</span>
+          <small>Plantone</small>
+        </Link>
         <Link href="/#vendors">
           <span>✓</span>
           <small>Vendors</small>
@@ -196,10 +200,6 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         <Link href="/#rewards">
           <span>◎</span>
           <small>Rewards</small>
-        </Link>
-        <Link href="/#brands">
-          <span>◆</span>
-          <small>Brands</small>
         </Link>
         <button
           type="button"

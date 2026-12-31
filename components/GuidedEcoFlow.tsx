@@ -34,11 +34,15 @@ export default function GuidedEcoFlow() {
     dailySlots,
     referrals,
     goldenTickets,
+    authenticated,
+    openAuth,
     setOtpOpen,
     refreshWallet
   } = useOneApp();
 
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
+  const [plantonePosting, setPlantonePosting] = useState(false);
+  const [plantoneShared, setPlantoneShared] = useState(false);
   const [theme, setTheme] = useState<CertThemeId>("nordic");
 
   // Step 1: Eco-Action + City/Place + Photo (SHA-256)
@@ -934,6 +938,77 @@ export default function GuidedEcoFlow() {
                     <button type="button" className="btn btn-soft btn-sm" onClick={() => setComposerOpen(true)}>
                       Edit Slot {activeCertIdx + 1}
                     </button>
+                  </div>
+
+                  {/* Clean 1-Tap Share to Plantone Social Zone */}
+                  <div
+                    style={{
+                      marginTop: 12,
+                      padding: "12px 14px",
+                      borderRadius: 14,
+                      background: "#f4fbf7",
+                      border: "1px solid #bce8d2",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 10,
+                      flexWrap: "wrap"
+                    }}
+                  >
+                    <div style={{ fontSize: 13, color: "#0b4a30" }}>
+                      <strong>🌱 Inspire others on Plantone</strong>
+                      <div style={{ fontSize: 12, color: "var(--slate)" }}>
+                        Share your {actionType === "planted_tree" || actionType === "picked_litter" ? "nature" : "tidiness"} action with the ONE community in 1 tap.
+                      </div>
+                    </div>
+                    {plantoneShared ? (
+                      <Link href="/plantone" className="btn btn-primary btn-sm">
+                        Posted on Plantone ✓ View →
+                      </Link>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={plantonePosting}
+                        onClick={async () => {
+                          if (!authenticated) {
+                            openAuth("signup");
+                            return;
+                          }
+                          setPlantonePosting(true);
+                          setError("");
+                          try {
+                            const actObj = ECO_ACTIONS.find((a) => a.id === actionType);
+                            const isNature = actionType === "planted_tree" || actionType === "picked_litter";
+                            const captionText = `${actObj?.label || "Completed an eco-action"}${place.trim() ? ` at ${place.trim()}` : ""} and gifted 5 free ONE certificates${recipientName.trim() ? ` dedicated to ${recipientName.trim()}` : ""}!`;
+                            const res = await fetch("/api/plantone/posts", {
+                              method: "POST",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({
+                                category: isNature ? "nature" : "tidiness",
+                                actionLabel: actObj?.label || "ONE Eco-Action",
+                                caption: captionText,
+                                city: city || "Dubai",
+                                photoUrl: photoPreview || null,
+                                rewardBadge: completedCount >= 7 ? "+1.00 AED Earned Today" : "5 Free Certificates Gifted"
+                              })
+                            });
+                            if (res.ok) {
+                              setPlantoneShared(true);
+                            } else {
+                              const d = await res.json().catch(() => ({}));
+                              setError(d.error || "Could not share on Plantone right now.");
+                            }
+                          } catch {
+                            setError("Network error while sharing on Plantone.");
+                          } finally {
+                            setPlantonePosting(false);
+                          }
+                        }}
+                      >
+                        {plantonePosting ? "Sharing..." : "Share on Plantone →"}
+                      </button>
+                    )}
                   </div>
 
                   {certificates.length > 0 && (
